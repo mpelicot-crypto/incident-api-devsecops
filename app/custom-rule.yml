@@ -1,0 +1,8 @@
+rules:
+  - id: hardcoded-secret-key
+    patterns:
+      - pattern: SECRET_KEY = "..."
+    message: Se detectó una clave secreta codificada directamente en el código fuente.
+    severity: ERROR
+    languages:
+      - python
