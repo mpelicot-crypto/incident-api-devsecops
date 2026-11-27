@@ -1,6 +1,7 @@
-from datetime import datetime, timedelta
+﻿from datetime import datetime, timedelta, timezone
 
-from jose import JWTError, jwt
+import jwt
+from jwt.exceptions import InvalidTokenError
 from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer
 from passlib.context import CryptContext
@@ -32,7 +33,7 @@ def verify_password(
 def create_access_token(data: dict):
     to_encode = data.copy()
 
-    expire = datetime.utcnow() + timedelta(
+    expire = datetime.now(timezone.utc) + timedelta(
         minutes=ACCESS_TOKEN_EXPIRE_MINUTES
     )
 
@@ -45,7 +46,8 @@ def create_access_token(data: dict):
         SECRET_KEY,
         algorithm=ALGORITHM
     )
-    
+
+
 oauth2_scheme = OAuth2PasswordBearer(
     tokenUrl="token"
 )
@@ -77,5 +79,5 @@ def get_current_user(
             "role": role
         }
 
-    except JWTError:
+    except InvalidTokenError:
         raise credentials_exception
