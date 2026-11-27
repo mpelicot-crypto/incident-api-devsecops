@@ -1,0 +1,105 @@
+﻿name: DevSecOps Security Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  security-gate:
+    name: Controles de Seguridad CI/CD (SAST, SCA, Politicas, Tests y DAST)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: 2. Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: 3. Instalar dependencias y herramientas de seguridad
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install semgrep pip-audit
+
+      # CRITERIO DE BLOQUEO 1: SAST (Umbral de severidad ERROR)
+      - name: 4. SAST - Analisis Estatico con Semgrep
+        run: |
+          echo "Ejecutando Semgrep sobre el codigo fuente..."
+          semgrep scan --config=p/python --config=p/fastapi --severity=WARNING --json -o semgrep-report.json app/ || true
+          python - << 'EOF'
+          import json, sys
+          with open("semgrep-report.json") as f:
+              data = json.load(f)
+          results = data.get("results", [])
+          warnings = [r for r in results if r["extra"]["severity"] == "WARNING"]
+          errors = [r for r in results if r["extra"]["severity"] == "ERROR"]
+          for w in warnings:
+              print(f"[WARNING] SAST advertencia no bloqueante en {w['path']}:{w['start']['line']} -> {w['check_id']}")
+          if errors:
+              for e in errors:
+                  print(f"[BLOCKED] Hallazgo SAST supera umbral (ERROR) en {e['path']}:{e['start']['line']} -> {e['check_id']}")
+              sys.exit(1)
+          print("[OK] SAST aprobado: 0 hallazgos sobre el umbral de bloqueo.")
+          EOF
+
+      # CRITERIO DE BLOQUEO 2: SCA y Evaluacion de Politica Automatizada
+      - name: 5. SCA (Dependencias) y Evaluacion de Politica
+        run: |
+          echo "=== Evaluacion de Politica de Configuracion ==="
+          python - << 'EOF'
+          import pathlib, sys, re
+          blocked = False
+          for py_file in pathlib.Path("app").rglob("*.py"):
+              content = py_file.read_text(encoding="utf-8", errors="ignore")
+              if re.search(r"debug\s*=\s*True", content, re.IGNORECASE):
+                  print(f"[BLOCKED] Violacion de politica: debug=True detectado en {py_file}")
+                  blocked = True
+              if "TODO" in content or "FIXME" in content:
+                  print(f"[WARNING] Advertencia de calidad: comentario pendiente (TODO/FIXME) en {py_file}")
+          if not pathlib.Path("requirements.txt").exists():
+              print("[BLOCKED] Violacion de politica: falta requirements.txt")
+              blocked = True
+          if blocked:
+              sys.exit(1)
+          print("[OK] Politicas de configuracion aprobadas.")
+          EOF
+
+          echo "=== Analisis de Dependencias (pip-audit) ==="
+          pip-audit -r requirements.txt --desc || {
+            echo "[BLOCKED] Vulnerabilidades conocidas detectadas en dependencias (SCA)."
+            exit 1
+          }
+
+      # CRITERIO DE BLOQUEO 3: Pruebas Automatizadas de Seguridad y Regresion
+      - name: 6. Levantar API de laboratorio y ejecutar Pytest
+        run: |
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          SERVER_PID=$!
+          sleep 3
+          pytest -v || {
+            echo "[BLOCKED] Fallo en pruebas automatizadas de seguridad o regresion."
+            kill  || true
+            exit 1
+          }
+          echo "[OK] Suite completa de pruebas aprobada."
+
+          echo "=== 7. DAST Automatizado contra Laboratorio Local (127.0.0.1:8000) ==="
+          python - << 'EOF'
+          import requests, sys
+          base = "http://127.0.0.1:8000"
+          r_inc = requests.get(f"{base}/incidents")
+          if r_inc.status_code != 401:
+              print(f"[BLOCKED] DAST: /incidents respondio {r_inc.status_code} sin autenticacion (esperado 401).")
+              sys.exit(1)
+          r_docs = requests.get(f"{base}/openapi.json")
+          if "x-powered-by" in {k.lower() for k in r_docs.headers}:
+              print("[WARNING] DAST: Cabecera X-Powered-By expuesta.")
+          print("[OK] DAST aprobado: controles de acceso dinamicos verificados en laboratorio.")
+          EOF
+          kill  || true
