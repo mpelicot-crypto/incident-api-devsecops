@@ -25,7 +25,7 @@ def contexto_pruebas():
         "description": "Múltiples fallos de autenticación detectados en bastión",
         "status": "open",
         "severity": "high",
-        "owner_id": 2
+        
     }
     res = requests.post(
         f"{BASE_URL}/incidents",

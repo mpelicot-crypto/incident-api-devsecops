@@ -3,12 +3,13 @@ from . import models, schemas
 
 
 # Crear incidente
-def create_incident(db: Session, incident: schemas.IncidentCreate):
+def create_incident(db: Session, incident: schemas.IncidentCreate, owner_id: int):
     db_incident = models.Incident(
         title=incident.title,
         description=incident.description,
         status=incident.status,
-        severity=incident.severity
+        severity=incident.severity,
+        owner_id=owner_id
     )
 
     db.add(db_incident)

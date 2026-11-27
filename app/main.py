@@ -146,23 +146,47 @@ def login(
         "token_type": "bearer"
     }
 
-@app.post("/incidents")
+@app.post("/incidents", response_model=schemas.IncidentResponse)
 def create_incident(
     incident: schemas.IncidentCreate,
     db: Session = Depends(get_db),
     user: dict = Depends(get_current_user)
 ):
-    return crud.create_incident(db, incident)   
+    db_user = crud.get_user_by_username(db, user["username"])
+    return crud.create_incident(db, incident, owner_id=db_user.id)
 
-@app.get("/incidents")
+
+@app.get("/incidents", response_model=list[schemas.IncidentResponse])
 def get_incidents(
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: dict = Depends(get_current_user)
 ):
-    return crud.get_incidents(db)
+    if user["role"] == "admin":
+        return crud.get_incidents(db)
+    db_user = crud.get_user_by_username(db, user["username"])
+    return db.query(models.Incident).filter(models.Incident.owner_id == db_user.id).all()
 
-@app.get("/incidents/{incident_id}")
-def get_incident(
+@app.get("/incidents/{incident_id}", response_model=schemas.IncidentResponse)
+def read_incident(
     incident_id: int,
+    db: Session = Depends(get_db),
+    user: dict = Depends(get_current_user)
+):
+    db_incident = db.query(models.Incident).filter(models.Incident.id == incident_id).first()
+    if db_incident is None:
+        raise HTTPException(status_code=404, detail="Incidente no encontrado")
+
+    db_user = crud.get_user_by_username(db, user["username"])
+    if user["role"] != "admin" and db_incident.owner_id != db_user.id:
+        raise HTTPException(status_code=403, detail="Acceso denegado: no eres el propietario de este incidente")
+
+    return db_incident
+
+
+@app.put("/incidents/{incident_id}", response_model=schemas.IncidentResponse)
+def update_incident(
+    incident_id: int,
+    incident: schemas.IncidentCreate,
     db: Session = Depends(get_db),
     user: dict = Depends(get_current_user)
 ):
@@ -176,7 +200,12 @@ def get_incident(
             status_code=403,
             detail="Acceso denegado: no eres el propietario de este incidente"
         )
-    return db_incident
+
+    return crud.update_incident(
+        db,
+        incident_id,
+        incident
+    )
 
 @app.delete("/incidents/{incident_id}")
 def delete_incident(

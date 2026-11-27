@@ -1,0 +1,90 @@
+﻿diff --git a/app/crud.py b/app/crud.py
+index 83bc819..7efb072 100644
+--- a/app/crud.py
++++ b/app/crud.py
+@@ -3,12 +3,13 @@ from . import models, schemas
+ 
+ 
+ # Crear incidente
+-def create_incident(db: Session, incident: schemas.IncidentCreate):
++def create_incident(db: Session, incident: schemas.IncidentCreate, owner_id: int):
+     db_incident = models.Incident(
+         title=incident.title,
+         description=incident.description,
+         status=incident.status,
+-        severity=incident.severity
++        severity=incident.severity,
++        owner_id=owner_id
+     )
+ 
+     db.add(db_incident)
+diff --git a/app/main.py b/app/main.py
+index 0135895..84ff8b8 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -146,23 +146,31 @@ def login(
+         "token_type": "bearer"
+     }
+ 
+-@app.post("/incidents")
++@app.post("/incidents", response_model=schemas.IncidentResponse)
+ def create_incident(
+     incident: schemas.IncidentCreate,
+     db: Session = Depends(get_db),
+     user: dict = Depends(get_current_user)
+ ):
+-    return crud.create_incident(db, incident)   
++    db_user = crud.get_user_by_username(db, user["username"])
++    return crud.create_incident(db, incident, owner_id=db_user.id)
++
+ 
+-@app.get("/incidents")
++@app.get("/incidents", response_model=list[schemas.IncidentResponse])
+ def get_incidents(
+-    db: Session = Depends(get_db)
++    db: Session = Depends(get_db),
++    user: dict = Depends(get_current_user)
+ ):
+-    return crud.get_incidents(db)
++    if user["role"] == "admin":
++        return crud.get_incidents(db)
++    db_user = crud.get_user_by_username(db, user["username"])
++    return db.query(models.Incident).filter(models.Incident.owner_id == db_user.id).all()
+ 
+-@app.get("/incidents/{incident_id}")
+-def get_incident(
++
++@app.put("/incidents/{incident_id}", response_model=schemas.IncidentResponse)
++def update_incident(
+     incident_id: int,
++    incident: schemas.IncidentCreate,
+     db: Session = Depends(get_db),
+     user: dict = Depends(get_current_user)
+ ):
+@@ -176,7 +184,12 @@ def get_incident(
+             status_code=403,
+             detail="Acceso denegado: no eres el propietario de este incidente"
+         )
+-    return db_incident
++
++    return crud.update_incident(
++        db,
++        incident_id,
++        incident
++    )
+ 
+ @app.delete("/incidents/{incident_id}")
+ def delete_incident(
+diff --git a/app/schemas.py b/app/schemas.py
+index d86ff2e..b108457 100644
+--- a/app/schemas.py
++++ b/app/schemas.py
+@@ -21,7 +21,7 @@ class IncidentCreate(BaseModel):
+     description: str
+     status: str
+     severity: str
+-    owner_id: int
++    
+ 
+ 
+ class IncidentResponse(BaseModel):

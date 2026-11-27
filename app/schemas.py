@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-
+from pydantic import BaseModel, ConfigDict
 
 class UserCreate(BaseModel):
     username: str
@@ -17,11 +17,12 @@ class UserResponse(BaseModel):
 
 
 class IncidentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     title: str
     description: str
     status: str
     severity: str
-    owner_id: int
+    
 
 
 class IncidentResponse(BaseModel):
